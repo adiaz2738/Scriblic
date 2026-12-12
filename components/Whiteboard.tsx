@@ -2649,6 +2649,8 @@ export default function Whiteboard({ board, boardList }) {
       x: screenX - ((screenX - p.x) / z) * nz,
       y: screenY - ((screenY - p.y) / z) * nz,
     };
+    zoomRef.current = nz;
+    panRef.current = np;
     setZoom(nz);
     setPan(np);
   }, []);
@@ -2668,17 +2670,26 @@ export default function Whiteboard({ board, boardList }) {
     if (!node) return;
     const onWheel = (e) => {
       e.preventDefault();
+      // Normalize line/page-based wheels (Firefox, some mice) to pixels.
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      let dx = e.deltaX * unit, dy = e.deltaY * unit;
       if (e.ctrlKey || e.metaKey) {
         const rect = svgRef.current.getBoundingClientRect();
         const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
-        zoomAtPoint(cx, cy, (z) => z * (1 - e.deltaY * 0.002));
-      } else if (e.shiftKey) {
-        setPan((p) => ({ x: p.x - e.deltaY, y: p.y }));
-      } else if (e.altKey) {
-        setPan((p) => ({ x: p.x, y: p.y - e.deltaY }));
-      } else {
-        setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+        const d = Math.max(-50, Math.min(50, dy));
+        zoomAtPoint(cx, cy, (z) => z * Math.exp(-d * 0.01));
+        return;
       }
+      // Browsers swap deltaY into deltaX when Shift is held; use whichever is set.
+      const main = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
+      let px = 0, py = 0;
+      if (e.shiftKey) px = main;
+      else if (e.altKey) py = main;
+      else { px = dx; py = dy; }
+      // Update the ref synchronously so several wheel events in one frame accumulate.
+      const np = { x: panRef.current.x - px, y: panRef.current.y - py };
+      panRef.current = np;
+      setPan(np);
     };
     node.addEventListener("wheel", onWheel, { passive: false });
     return () => node.removeEventListener("wheel", onWheel);
@@ -2856,6 +2867,9 @@ export default function Whiteboard({ board, boardList }) {
     const contentGroup = svgRef.current.querySelector("#content-layer");
     if (contentGroup) {
       const clone = contentGroup.cloneNode(true) as Element;
+      // The live layer carries the on-screen pan/zoom transform; exports are
+      // in world coordinates (viewBox = content bbox), so it must go.
+      clone.removeAttribute("transform");
       clone.querySelectorAll("iframe").forEach((f) => f.remove());
       // Export must never include selection outlines, hover/bind indicators,
       // drafts, or alignment guides — strip the entire UI-overlay group
@@ -3839,7 +3853,7 @@ export default function Whiteboard({ board, boardList }) {
 
               <div className="export-preview" style={{ width: "100%", height: 220, borderRadius: 12, border: `1px solid ${theme.panelBorder}`, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 16 }}>
                 {previewSvg ? (
-                  <div style={{ width: "100%", height: "100%" }} dangerouslySetInnerHTML={{ __html: previewSvg }} />
+                  <div className="export-preview-inner" style={{ width: "100%", height: "100%" }} dangerouslySetInnerHTML={{ __html: previewSvg.replace(/^<svg /, '<svg preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;display:block" ') }} />
                 ) : (
                   <span style={{ fontSize: 12, color: theme.muted }}>Nothing to export yet</span>
                 )}
