@@ -53,6 +53,9 @@ import {
   AlignVerticalJustifyCenter,
   AlignVerticalJustifyEnd,
   Frame as FrameIcon,
+  Focus,
+  Magnet,
+  Command as CommandIcon,
 } from "lucide-react";
 
 /* ---------------------------------------------------------------
@@ -1389,6 +1392,11 @@ export default function Whiteboard({ board, boardList }) {
   const [alignmentGuides, setAlignmentGuides] = useState(null);
   const [laserTrail, setLaserTrail] = useState([]);
   const [presentationMode, setPresentationMode] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
+  const [snapEnabled, setSnapEnabled] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteIndex, setPaletteIndex] = useState(0);
   const [cursorWorld, setCursorWorld] = useState({ x: 0, y: 0 });
   const [editingText, setEditingText] = useState(null);
   const [editingLabel, setEditingLabel] = useState(null);
@@ -1429,6 +1437,8 @@ export default function Whiteboard({ board, boardList }) {
   const selectedIdsRef = useRef(selectedIds);
   const snapshotRef = useRef(null);
   const spaceHeldRef = useRef(false);
+  const snapRef = useRef(false);
+  const nudgeTimerRef = useRef<any>(null);
   const textareaRef = useRef(null);
   const labelTextareaRef = useRef(null);
   const imageInputRef = useRef(null);
@@ -1453,12 +1463,14 @@ export default function Whiteboard({ board, boardList }) {
   useEffect(() => { styleRef.current = style; }, [style]);
   useEffect(() => { toolRef.current = tool; }, [tool]);
   useEffect(() => { selectedIdsRef.current = selectedIds; }, [selectedIds]);
+  useEffect(() => { snapRef.current = snapEnabled; }, [snapEnabled]);
 
   useEffect(() => {
     const saved = typeof window !== "undefined" ? window.localStorage.getItem("board-theme") : null;
     if (saved === "dark") setIsDark(true);
     const savedGrid = typeof window !== "undefined" ? window.localStorage.getItem("board-grid") : null;
     if (savedGrid === "true") setShowGrid(true);
+    if (window.localStorage.getItem("board-snap") === "true") setSnapEnabled(true);
   }, []);
 
   useEffect(() => {
@@ -2025,7 +2037,7 @@ export default function Whiteboard({ board, boardList }) {
               ? { x: drag.startX - ww / 2, y: drag.startY - hh / 2 }
               : { x: rawW >= 0 ? drag.startX : drag.startX - ww, y: rawH >= 0 ? drag.startY : drag.startY - hh };
           let { x: nx, y: ny } = anchorXY(w, h);
-          if (e.ctrlKey) {
+          if (snapRef.current ? !e.ctrlKey : e.ctrlKey) {
             const proposedBBox = { x: nx, y: ny, w, h };
             const others = elementsRef.current.filter((e2) => e2.id !== drag.id);
             const g = getAlignmentGuides(proposedBBox, others, 8 / zoomRef.current);
@@ -2062,7 +2074,7 @@ export default function Whiteboard({ board, boardList }) {
         const rawDx = x - drag.startX, rawDy = y - drag.startY;
         let snapDx = rawDx, snapDy = rawDy;
         let guides = null;
-        if (e.ctrlKey) {
+        if (snapRef.current ? !e.ctrlKey : e.ctrlKey) {
           const movingIds = new Set(Object.keys(drag.origins));
           const currentEls = elementsRef.current;
           let bx1 = Infinity, by1 = Infinity, bx2 = -Infinity, by2 = -Infinity;
@@ -2248,7 +2260,7 @@ export default function Whiteboard({ board, boardList }) {
               ? { x: o.x + o.w / 2 - w / 2, y: o.y + o.h / 2 - hgt / 2 }
               : { x: h.includes("w") ? o.x + o.w - w : o.x, y: h.includes("n") ? o.y + o.h - hgt : o.y };
           let { x: nx, y: ny } = anchorXY(nw, nh);
-          if (e.ctrlKey && ALIGNABLE_TYPES.includes(activeEl.type)) {
+          if ((snapRef.current ? !e.ctrlKey : e.ctrlKey) && ALIGNABLE_TYPES.includes(activeEl.type)) {
             const proposedBBox = { x: nx, y: ny, w: nw, h: nh };
             const others = elementsRef.current.filter((e2) => e2.id !== drag.id);
             const g = getAlignmentGuides(proposedBBox, others, 8 / zoomRef.current);
@@ -2695,6 +2707,47 @@ export default function Whiteboard({ board, boardList }) {
     return () => node.removeEventListener("wheel", onWheel);
   }, [zoomAtPoint]);
 
+  /* ---------- snap / zen / nudge ---------- */
+  const toggleSnap = useCallback(() => {
+    setSnapEnabled((v) => {
+      const next = !v;
+      try { window.localStorage.setItem("board-snap", next ? "true" : "false"); } catch {}
+      return next;
+    });
+  }, []);
+  const toggleZen = useCallback(() => setZenMode((v) => !v), []);
+
+  const flushNudge = useCallback(() => {
+    if (nudgeTimerRef.current !== null) {
+      clearTimeout(nudgeTimerRef.current);
+      nudgeTimerRef.current = null;
+      endChange();
+    }
+  }, [endChange]);
+
+  // Arrow-key nudge. Rapid presses coalesce into ONE undo step (closed after
+  // 500ms idle, or immediately by undo/redo or any pointer-down).
+  const nudgeSelected = useCallback((dx, dy) => {
+    const ids = new Set<string>(selectedIdsRef.current.filter((id) => {
+      const el = elementsRef.current.find((e2) => e2.id === id);
+      return el && !el.locked;
+    }));
+    if (ids.size === 0) return;
+    if (nudgeTimerRef.current === null) beginChange(); else clearTimeout(nudgeTimerRef.current);
+    nudgeTimerRef.current = setTimeout(() => { nudgeTimerRef.current = null; endChange(); }, 500);
+    setElements((prev) => updateBoundArrows(prev.map((el) => {
+      if (!ids.has(el.id)) return el;
+      if (el.points) {
+        return {
+          ...el,
+          points: el.points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })),
+          elbowWaypoints: el.elbowWaypoints ? el.elbowWaypoints.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })) : el.elbowWaypoints,
+        };
+      }
+      return { ...el, x: el.x + dx, y: el.y + dy };
+    }), ids));
+  }, [beginChange, endChange]);
+
   /* ---------- keyboard ---------- */
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -2711,6 +2764,17 @@ export default function Whiteboard({ board, boardList }) {
       if (typing) return;
 
       const meta = e.ctrlKey || e.metaKey;
+      if (meta && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) flushNudge();
+      if (e.altKey && !meta && e.code === "KeyS") { e.preventDefault(); toggleSnap(); return; }
+      if (e.altKey && !meta && e.code === "KeyZ") { e.preventDefault(); toggleZen(); return; }
+      if (meta && e.key === "/") { e.preventDefault(); setPaletteQuery(""); setPaletteIndex(0); setPaletteOpen(true); return; }
+      if (!meta && !e.altKey && e.key === "?") { e.preventDefault(); setPaletteQuery(""); setPaletteIndex(0); setPaletteOpen(true); return; }
+      if (!meta && !e.altKey && e.key.startsWith("Arrow") && activeTag !== "INPUT" && activeTag !== "SELECT" && selectedIdsRef.current.length > 0) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        nudgeSelected(e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0, e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0);
+        return;
+      }
       if (meta && e.key.toLowerCase() === "z" && e.shiftKey) { e.preventDefault(); redo(); return; }
       if (meta && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
       if (meta && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
@@ -2726,6 +2790,7 @@ export default function Whiteboard({ board, boardList }) {
         // selection intact — a second Escape (menu already closed) falls
         // through to the full reset below.
         if (contextMenu) { setContextMenu(null); return; }
+        if (zenMode && selectedIdsRef.current.length === 0) { setZenMode(false); return; }
         setSelectedIds([]); setTool("select"); setLinkDraft(null); setEmbedDraft(null); setInteractingEmbedId(null); setProjectsPanelOpen(false); setPresentationMode(false);
         return;
       }
@@ -2735,11 +2800,13 @@ export default function Whiteboard({ board, boardList }) {
     const onKeyUp = (e) => { if (e.code === "Space") spaceHeldRef.current = false; };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("pointerdown", flushNudge, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("pointerdown", flushNudge, true);
     };
-  }, [undo, redo, duplicateSelected, deleteSelected, saveNow, beginChange, endChange, groupSelected, ungroupSelected, toggleLockSelected, contextMenu]);
+  }, [undo, redo, duplicateSelected, deleteSelected, saveNow, beginChange, endChange, groupSelected, ungroupSelected, toggleLockSelected, contextMenu, flushNudge, toggleSnap, toggleZen, nudgeSelected, zenMode]);
 
   /* ---------- context menu: close on outside click ---------- */
   useEffect(() => {
@@ -3386,7 +3453,7 @@ export default function Whiteboard({ board, boardList }) {
       </div>
       )}
 
-      {!presentationMode && (
+      {!presentationMode && !zenMode && (
       <div style={{ position: "absolute", top: 20, left: 20, display: "flex", gap: 8, alignItems: "flex-start" }}>
         <button onClick={() => router.push("/")} title="All boards" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 38, height: 38, flexShrink: 0, background: theme.panelBg, backdropFilter: "blur(8px)", border: `1px solid ${theme.panelBorder}`, borderRadius: 12, boxShadow: theme.shadow, cursor: "pointer" }}>
           <Home size={16} color={theme.muted} />
@@ -3473,6 +3540,20 @@ export default function Whiteboard({ board, boardList }) {
                     <span style={{ position: "absolute", top: 2, left: showGrid ? 17 : 2, width: 15, height: 15, borderRadius: "50%", background: "white", transition: "left 120ms ease", boxShadow: "0 1px 2px rgba(0,0,0,0.25)" }} />
                   </button>
                 </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+                  <div className="panel-label" style={{ marginBottom: 0, display: "flex", alignItems: "center", gap: 4 }}><Magnet size={11} /> Snap to objects</div>
+                  <button
+                    onClick={toggleSnap}
+                    title="Snap to nearby objects while moving/resizing (Alt+S). Hold Ctrl to temporarily flip it."
+                    style={{ position: "relative", width: 34, height: 19, borderRadius: 10, border: "none", padding: 0, cursor: "pointer", background: snapEnabled ? "#4C5FF7" : theme.panelBorder, transition: "background 120ms ease" }}
+                  >
+                    <span style={{ position: "absolute", top: 2, left: snapEnabled ? 17 : 2, width: 15, height: 15, borderRadius: "50%", background: "white", transition: "left 120ms ease", boxShadow: "0 1px 2px rgba(0,0,0,0.25)" }} />
+                  </button>
+                </div>
+                <div style={{ display: "flex", gap: 4, marginBottom: 10 }}>
+                  <button className={`seg-btn${zenMode ? " on" : ""}`} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }} title="Hide the interface (Alt+Z)" onClick={() => { setZenMode(true); setProjectsPanelOpen(false); }}><Focus size={13} /> Zen</button>
+                  <button className="seg-btn" style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }} title="Commands & shortcuts (Ctrl+/ or ?)" onClick={() => { setProjectsPanelOpen(false); setPaletteQuery(""); setPaletteIndex(0); setPaletteOpen(true); }}><CommandIcon size={13} /> Shortcuts</button>
+                </div>
                 <div className="panel-label">Theme</div>
                 <div style={{ display: "flex", gap: 4, marginBottom: 10 }}>
                   <button className={`seg-btn${!isDark ? " on" : ""}`} onClick={() => setTheme(false)} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}><Sun size={13} /> Light</button>
@@ -3506,7 +3587,7 @@ export default function Whiteboard({ board, boardList }) {
       </div>
       )}
 
-      {!presentationMode && (
+      {!presentationMode && !zenMode && (
       <div style={{ position: "absolute", top: 20, right: 20, display: "flex", gap: 2, padding: 5, background: theme.panelBg, backdropFilter: "blur(8px)", border: `1px solid ${theme.panelBorder}`, borderRadius: 16, boxShadow: theme.shadow }}>
         <button className="tb-btn" title="Undo (Ctrl+Z)" onClick={undo} disabled={past.length === 0}><Undo2 size={18} /></button>
         <button className="tb-btn" title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={future.length === 0}><Redo2 size={18} /></button>
@@ -3521,7 +3602,7 @@ export default function Whiteboard({ board, boardList }) {
       </div>
       )}
 
-      {!presentationMode && showPanel && (
+      {!presentationMode && !zenMode && showPanel && (
         <div style={{ position: "absolute", top: 78, left: 20, width: 168, padding: 14, display: "flex", flexDirection: "column", gap: 14, background: theme.panelBg, backdropFilter: "blur(8px)", border: `1px solid ${theme.panelBorder}`, borderRadius: 16, boxShadow: theme.shadow }}>
           {selectedIds.length > 0 && (
             <div>
@@ -3735,7 +3816,7 @@ export default function Whiteboard({ board, boardList }) {
         </div>
       )}
 
-      {!presentationMode && (
+      {!presentationMode && !zenMode && (
       <div style={{ position: "absolute", bottom: 20, left: 20, display: "flex", alignItems: "center", gap: 2, padding: 5, background: theme.panelBg, backdropFilter: "blur(8px)", border: `1px solid ${theme.panelBorder}`, borderRadius: 14, boxShadow: theme.shadow }}>
         <button className="tb-btn" style={{ width: 30, height: 30 }} onClick={() => {
           const rect = containerRef.current.getBoundingClientRect();
@@ -3752,12 +3833,19 @@ export default function Whiteboard({ board, boardList }) {
       </div>
       )}
 
+      {!zenMode && (
       <div style={{ position: "absolute", bottom: 24, right: 24, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2, pointerEvents: "none" }}>
         <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: theme.hud, letterSpacing: "0.02em" }}>
           x {cursorWorld.x} · y {cursorWorld.y} · {elements.length} object{elements.length === 1 ? "" : "s"}
         </div>
         <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: saveStatus === "error" ? "#E5484D" : theme.hud }}>{saveLabel}</div>
       </div>
+      )}
+      {zenMode && !presentationMode && (
+        <button onClick={toggleZen} title="Exit zen mode (Alt+Z)" style={{ position: "absolute", bottom: 16, left: "50%", transform: "translateX(-50%)", padding: "5px 12px", fontSize: 11, color: theme.muted, background: theme.panelBg, border: `1px solid ${theme.panelBorder}`, borderRadius: 999, cursor: "pointer", opacity: 0.55, fontFamily: "inherit" }}>
+          Zen mode · Alt+Z to exit
+        </button>
+      )}
 
       {laserTrail.length > 1 && (
         <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", overflow: "visible" }}>
@@ -3824,6 +3912,66 @@ export default function Whiteboard({ board, boardList }) {
           <button className="ctx-item danger" onClick={() => { deleteSelected(); setContextMenu(null); }}>Delete</button>
         </div>
       )}
+
+      {paletteOpen && (() => {
+        const close = () => setPaletteOpen(false);
+        const cmds: { label: string; hint?: string; run: () => void }[] = [
+          ...TOOLS.map((t) => ({ label: `Tool: ${t.label}`, hint: t.key.toUpperCase(), run: () => setTool(t.id) })),
+          { label: "Undo", hint: "Ctrl+Z", run: undo },
+          { label: "Redo", hint: "Ctrl+Shift+Z", run: redo },
+          { label: "Select all", hint: "Ctrl+A", run: () => setSelectedIds(elementsRef.current.map((el) => el.id)) },
+          { label: "Duplicate selection", hint: "Ctrl+D  ·  Alt+drag", run: duplicateSelected },
+          { label: "Group selection", hint: "Ctrl+G", run: groupSelected },
+          { label: "Ungroup", hint: "Ctrl+Shift+G", run: ungroupSelected },
+          { label: "Lock / unlock selection", hint: "Ctrl+L", run: toggleLockSelected },
+          { label: "Delete selection", hint: "Del", run: deleteSelected },
+          { label: "Nudge selection", hint: "Arrow keys (Shift = 10px)", run: () => {} },
+          { label: "Toggle zen mode", hint: "Alt+Z", run: toggleZen },
+          { label: "Toggle snap to objects", hint: "Alt+S  ·  Ctrl flips while dragging", run: toggleSnap },
+          { label: "Toggle grid", run: () => toggleGrid(!showGrid) },
+          { label: "Toggle dark / light theme", run: () => setTheme(!isDark) },
+          { label: "Presentation mode", run: () => setPresentationMode(true) },
+          { label: "Export image…", run: () => { setExportSelectionOnly(selectedIds.length > 0); setExportDialogOpen(true); } },
+          { label: "Save as .json", hint: "Ctrl+S saves the board", run: exportJSON },
+          { label: "Reset zoom to 100%", run: () => { const r = containerRef.current.getBoundingClientRect(); zoomAtPoint(r.width / 2, r.height / 2, () => 1); } },
+          { label: "Zoom", hint: "Ctrl+scroll  ·  Shift+scroll pans sideways  ·  Alt+scroll pans up/down", run: () => {} },
+          { label: "Draw straight / square / from center", hint: "Shift / Alt while drawing", run: () => {} },
+        ];
+        const q = paletteQuery.trim().toLowerCase();
+        const shown = q ? cmds.filter((c) => c.label.toLowerCase().includes(q) || (c.hint || "").toLowerCase().includes(q)) : cmds;
+        const idx = Math.min(paletteIndex, Math.max(0, shown.length - 1));
+        const runAt = (i: number) => { const c = shown[i]; if (!c) return; close(); c.run(); };
+        return (
+          <div style={{ position: "fixed", inset: 0, zIndex: 110, background: "rgba(0,0,0,0.35)", display: "flex", justifyContent: "center", alignItems: "flex-start", paddingTop: "12vh" }} onPointerDown={close}>
+            <div onPointerDown={(e) => e.stopPropagation()} style={{ width: 460, maxWidth: "92vw", background: theme.panelBg, border: `1px solid ${theme.panelBorder}`, borderRadius: 16, boxShadow: theme.shadow, overflow: "hidden" }}>
+              <input
+                autoFocus
+                value={paletteQuery}
+                placeholder="Type a command or shortcut…"
+                onChange={(e) => { setPaletteQuery(e.target.value); setPaletteIndex(0); }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Escape") close();
+                  else if (e.key === "ArrowDown") { e.preventDefault(); setPaletteIndex(Math.min(idx + 1, shown.length - 1)); }
+                  else if (e.key === "ArrowUp") { e.preventDefault(); setPaletteIndex(Math.max(idx - 1, 0)); }
+                  else if (e.key === "Enter") { e.preventDefault(); runAt(idx); }
+                }}
+                style={{ width: "100%", boxSizing: "border-box", padding: "14px 16px", fontSize: 14, border: "none", borderBottom: `1px solid ${theme.panelBorder}`, outline: "none", background: "transparent", color: theme.ink, fontFamily: "inherit" }}
+              />
+              <div style={{ maxHeight: "52vh", overflowY: "auto", padding: 6 }}>
+                {shown.length === 0 && <div style={{ padding: 14, fontSize: 12, color: theme.muted }}>No matches</div>}
+                {shown.map((c, i) => (
+                  <div key={c.label} onClick={() => runAt(i)} onMouseEnter={() => setPaletteIndex(i)}
+                    style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "8px 10px", borderRadius: 8, cursor: "pointer", fontSize: 13, color: theme.ink, background: i === idx ? theme.hover : "transparent" }}>
+                    <span>{c.label}</span>
+                    {c.hint && <span style={{ fontSize: 11, color: theme.muted, fontFamily: "'JetBrains Mono', monospace", textAlign: "right" }}>{c.hint}</span>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {exportDialogOpen && (() => {
         const hasSelection = selectedIds.length > 0;

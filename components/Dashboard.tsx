@@ -24,6 +24,52 @@ function timeAgo(iso: string) {
   return new Date(iso).toLocaleDateString();
 }
 
+function BoardThumb({ board, fallback }: { board: any; fallback: string }) {
+  const els: any[] = board.previewElements || [];
+  const bg = board.canvasBg || fallback;
+  const box = (el: any) => (el.type === "text" ? { w: el.width || 40, h: el.height || 24 } : { w: el.w || 0, h: el.h || 0 });
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const el of els) {
+    if (el.points && el.points.length) {
+      for (const pt of el.points) { x1 = Math.min(x1, pt.x); y1 = Math.min(y1, pt.y); x2 = Math.max(x2, pt.x); y2 = Math.max(y2, pt.y); }
+    } else if (typeof el.x === "number") {
+      const b = box(el);
+      x1 = Math.min(x1, el.x); y1 = Math.min(y1, el.y); x2 = Math.max(x2, el.x + b.w); y2 = Math.max(y2, el.y + b.h);
+    }
+  }
+  const empty = x1 === Infinity;
+  const pad = 30;
+  const vb = empty ? "0 0 10 10" : `${x1 - pad} ${y1 - pad} ${Math.max(1, x2 - x1) + pad * 2} ${Math.max(1, y2 - y1) + pad * 2}`;
+  const stroke = (el: any) => el.stroke || "#888";
+  const fill = (el: any) => (el.fill && el.fill !== "transparent" && el.fill !== "none" ? el.fill : "none");
+  const common = (el: any) => ({ stroke: stroke(el), fill: fill(el), strokeWidth: 1.6, vectorEffect: "non-scaling-stroke" as const });
+  return (
+    <svg viewBox={vb} preserveAspectRatio="xMidYMid meet" style={{ display: "block", width: "100%", height: 90, borderRadius: 8, background: bg, marginBottom: 12 }}>
+      {els.map((el, i) => {
+        if (el.type === "rectangle" || el.type === "frame" || el.type === "embed" || el.type === "link" || el.type === "image") {
+          const dashed = el.type === "frame";
+          return <rect key={i} x={el.x} y={el.y} width={el.w} height={el.h} rx={el.type === "rectangle" ? 4 : 0} {...common(el)} fill={el.type === "image" || el.type === "embed" ? "#8884" : fill(el)} strokeDasharray={dashed ? "6 4" : undefined} />;
+        }
+        if (el.type === "ellipse") return <ellipse key={i} cx={el.x + el.w / 2} cy={el.y + el.h / 2} rx={el.w / 2} ry={el.h / 2} {...common(el)} />;
+        if (el.type === "diamond") return <polygon key={i} points={`${el.x + el.w / 2},${el.y} ${el.x + el.w},${el.y + el.h / 2} ${el.x + el.w / 2},${el.y + el.h} ${el.x},${el.y + el.h / 2}`} {...common(el)} />;
+        if (el.points && el.points.length > 1) {
+          const pts = el.elbowWaypoints && el.elbowWaypoints.length ? [el.points[0], ...el.elbowWaypoints, el.points[el.points.length - 1]] : el.points;
+          return <polyline key={i} points={pts.map((pt: any) => `${pt.x},${pt.y}`).join(" ")} {...common(el)} fill="none" />;
+        }
+        if (el.type === "text" && el.text) {
+          const fs = el.fontSize || 20;
+          return (
+            <text key={i} x={el.x} y={el.y + fs} fontSize={fs} fill={stroke(el)} fontFamily="sans-serif">
+              {String(el.text).split("\n").slice(0, 4).map((ln: string, j: number) => <tspan key={j} x={el.x} dy={j === 0 ? 0 : fs * 1.2}>{ln}</tspan>)}
+            </text>
+          );
+        }
+        return null;
+      })}
+    </svg>
+  );
+}
+
 export default function Dashboard({ initialBoards, dbError }: { initialBoards: any[]; dbError: string | null }) {
   const router = useRouter();
   const [boards, setBoards] = useState(initialBoards);
@@ -43,14 +89,14 @@ export default function Dashboard({ initialBoards, dbError }: { initialBoards: a
     try {
       const res = await fetch("/api/boards");
       const data = await res.json();
-      if (data.boards) setBoards(data.boards);
+      // /api/boards has no previews; keep the ones we already loaded.
+      if (data.boards) setBoards((prev) => data.boards.map((nb: any) => { const old = prev.find((o) => o.id === nb.id); return old ? { ...old, ...nb } : nb; }));
     } catch (e) {
       /* keep showing what we have */
     }
   }
 
   async function createBoard() {
-    console.log("[addProject] called from", new Error().stack);
     setBusy(true);
     setCreateBoardError(null);
     try {
@@ -195,7 +241,9 @@ export default function Dashboard({ initialBoards, dbError }: { initialBoards: a
                 if (renamingId !== b.id) router.push(`/board/${b.id}`);
               }}
             >
-              <div style={{ height: 64, borderRadius: 8, background: theme.hover, marginBottom: 12 }} />
+              {b.previewElements && b.previewElements.length > 0
+                ? <BoardThumb board={b} fallback={theme.hover} />
+                : <div style={{ height: 90, borderRadius: 8, background: b.canvasBg || theme.hover, marginBottom: 12 }} />}
               {renamingId === b.id ? (
                 <input
                   autoFocus

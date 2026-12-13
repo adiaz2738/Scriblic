@@ -37,6 +37,29 @@ export async function listBoards(): Promise<BoardSummary[]> {
   return rows.map((r: any) => ({ id: r.id, name: r.name, updatedAt: r.updated_at }));
 }
 
+export type BoardPreview = BoardSummary & { canvasBg: string; previewElements: any[] };
+
+// Slimmed-down copy of each board's elements, just enough to draw a thumbnail
+// on the dashboard (no images' data, freehand points downsampled).
+export async function listBoardsWithPreview(): Promise<BoardPreview[]> {
+  const sql = getSql();
+  const rows = await sql`select id, name, updated_at, canvas_bg, elements from boards order by updated_at desc`;
+  return rows.map((r: any) => {
+    const els: any[] = Array.isArray(r.elements) ? r.elements.slice(0, 400) : [];
+    const previewElements = els.map((el) => {
+      const pts = el.points
+        ? (el.points.length > 60 ? el.points.filter((_: any, i: number) => i % Math.ceil(el.points.length / 60) === 0 || i === el.points.length - 1) : el.points)
+        : undefined;
+      return {
+        type: el.type, x: el.x, y: el.y, w: el.w, h: el.h, width: el.width, height: el.height,
+        points: pts, elbowWaypoints: el.elbowWaypoints, stroke: el.stroke, fill: el.fill,
+        text: typeof el.text === "string" ? el.text.slice(0, 80) : undefined, fontSize: el.fontSize,
+      };
+    });
+    return { id: r.id, name: r.name, updatedAt: r.updated_at, canvasBg: r.canvas_bg, previewElements };
+  });
+}
+
 export async function getBoard(id: string): Promise<Board | null> {
   const sql = getSql();
   const rows = await sql`select * from boards where id = ${id} limit 1`;
