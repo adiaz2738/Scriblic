@@ -175,6 +175,13 @@ const SKETCH_TYPES = ["rectangle", "diamond", "ellipse", "line", "arrow"];
 const STROKELESS_TYPES = ["image", "embed"];
 const BOX_TYPES = ["rectangle", "diamond", "ellipse", "text", "image", "embed", "link", "frame"];
 const ALIGNABLE_TYPES = ["rectangle", "diamond", "ellipse", "text"];
+const STYLE_KEY_TYPES = {
+  stroke: (t) => !STROKELESS_TYPES.includes(t),
+  fill: (t) => FILL_TYPES.includes(t),
+  strokeWidth: (t) => WEIGHT_TYPES.includes(t),
+  roughness: (t) => SKETCH_TYPES.includes(t),
+  edges: (t) => EDGE_TYPES.includes(t),
+};
 const LABELABLE_TYPES = ["rectangle", "diamond", "ellipse"];
 const EDGE_TYPES = ["rectangle", "diamond"];
 const EDGES = [{ label: "Sharp", value: "sharp" }, { label: "Round", value: "round" }];
@@ -1739,7 +1746,17 @@ export default function Whiteboard({ board, boardList }) {
         return;
       }
       beginChange();
-      setElements((prev) => prev.map((el) => (selectedIds.includes(el.id) ? { ...el, ...patch } : el)));
+      setElements((prev) => prev.map((el) => {
+        if (!selectedIds.includes(el.id)) return el;
+        // With mixed selections only touch the properties that make sense for
+        // each element type (e.g. no fill on arrows, no stroke on images).
+        const own = {};
+        for (const k of Object.keys(patch)) {
+          const gate = STYLE_KEY_TYPES[k];
+          if (!gate || gate(el.type)) own[k] = patch[k];
+        }
+        return Object.keys(own).length ? { ...el, ...own } : el;
+      }));
       endChange();
     },
     [beginChange, endChange, selectedIds]
@@ -3097,6 +3114,19 @@ export default function Whiteboard({ board, boardList }) {
     return tool;
   }, [selectedElements, tool]);
   const showPanel = effectiveType !== null;
+  // For a mixed selection (e.g. Select All) a control shows when ANY selected
+  // element supports it; for a uniform selection, when that type does.
+  const appliesTo = (list: string[]) =>
+    effectiveType === "mixed" ? selectedElements.some((el) => list.includes(el.type)) : effectiveType !== null && list.includes(effectiveType);
+  const strokeApplies = effectiveType === "mixed" ? selectedElements.some((el) => !STROKELESS_TYPES.includes(el.type)) : effectiveType !== null && !STROKELESS_TYPES.includes(effectiveType);
+  // Current value of a style property: shared across the selection (among the
+  // elements it applies to), or the new-shape default when nothing is selected.
+  const sharedStyle = (key: string) => {
+    if (selectedElements.length === 0) return style[key];
+    const gate = STYLE_KEY_TYPES[key];
+    const vals = selectedElements.filter((el) => !gate || gate(el.type)).map((el) => (key === "opacity" ? el.opacity ?? 1 : el[key]));
+    return vals.length > 0 && vals.every((v) => v === vals[0]) ? vals[0] : undefined;
+  };
   const singleSelected = selectedElements.length === 1 ? selectedElements[0] : null;
   const isGroupedSelection = selectedElements.length > 1 && selectedElements.every((el) => el.groupId && el.groupId === selectedElements[0].groupId);
   const isLockedSelection = selectedElements.length > 0 && selectedElements.every((el) => el.locked);
@@ -3658,23 +3688,23 @@ export default function Whiteboard({ board, boardList }) {
             </div>
           )}
 
-          {!STROKELESS_TYPES.includes(effectiveType) && (
+          {strokeApplies && (
             <div>
               <div className="panel-label">Stroke</div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {STROKE_COLORS.map((c) => (
-                  <div key={c.value} className={`swatch${(singleSelected ? singleSelected.stroke : style.stroke) === c.value ? " selected" : ""}`} style={{ background: c.value, border: c.value === "#F6F6F3" ? "1px solid #E6E6E1" : undefined }} title={c.name} onClick={() => updateSelectedStyle({ stroke: c.value })} />
+                  <div key={c.value} className={`swatch${sharedStyle("stroke") === c.value ? " selected" : ""}`} style={{ background: c.value, border: c.value === "#F6F6F3" ? "1px solid #E6E6E1" : undefined }} title={c.name} onClick={() => updateSelectedStyle({ stroke: c.value })} />
                 ))}
               </div>
             </div>
           )}
 
-          {FILL_TYPES.includes(effectiveType) && (
+          {appliesTo(FILL_TYPES) && (
             <div>
               <div className="panel-label">Fill</div>
               <div style={{ display: "flex", gap: 6 }}>
                 {FILL_COLORS.map((c) => (
-                  <div key={c.value} className={`swatch${(singleSelected ? singleSelected.fill : style.fill) === c.value ? " selected" : ""}`}
+                  <div key={c.value} className={`swatch${sharedStyle("fill") === c.value ? " selected" : ""}`}
                     style={{ background: c.value === "transparent" ? "white" : c.value, backgroundImage: c.value === "transparent" ? "linear-gradient(45deg, #ddd 25%, transparent 25%, transparent 75%, #ddd 75%), linear-gradient(45deg, #ddd 25%, transparent 25%, transparent 75%, #ddd 75%)" : "none", backgroundSize: "8px 8px", backgroundPosition: "0 0, 4px 4px" }}
                     title={c.name} onClick={() => updateSelectedStyle({ fill: c.value })} />
                 ))}
@@ -3769,35 +3799,35 @@ export default function Whiteboard({ board, boardList }) {
             </div>
           )}
 
-          {WEIGHT_TYPES.includes(effectiveType) && (
+          {appliesTo(WEIGHT_TYPES) && (
             <div>
               <div className="panel-label">Weight</div>
               <div style={{ display: "flex", gap: 4 }}>
                 {STROKE_WIDTHS.map((w) => (
-                  <button key={w.value} className={`seg-btn${(singleSelected ? singleSelected.strokeWidth : style.strokeWidth) === w.value ? " on" : ""}`} onClick={() => updateSelectedStyle({ strokeWidth: w.value })}>{w.label}</button>
+                  <button key={w.value} className={`seg-btn${sharedStyle("strokeWidth") === w.value ? " on" : ""}`} onClick={() => updateSelectedStyle({ strokeWidth: w.value })}>{w.label}</button>
                 ))}
               </div>
             </div>
           )}
 
-          {SKETCH_TYPES.includes(effectiveType) && (
+          {appliesTo(SKETCH_TYPES) && (
             <div>
               <div className="panel-label">Sketch</div>
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {ROUGHNESS.map((r) => (
-                  <button key={r.value} className={`seg-btn${(singleSelected ? singleSelected.roughness : style.roughness) === r.value ? " on" : ""}`} style={{ width: "100%" }} onClick={() => updateSelectedStyle({ roughness: r.value })}>{r.label}</button>
+                  <button key={r.value} className={`seg-btn${sharedStyle("roughness") === r.value ? " on" : ""}`} style={{ width: "100%" }} onClick={() => updateSelectedStyle({ roughness: r.value })}>{r.label}</button>
                 ))}
               </div>
             </div>
           )}
 
 
-          {EDGE_TYPES.includes(effectiveType) && (
+          {appliesTo(EDGE_TYPES) && (
             <div>
               <div className="panel-label">Corners</div>
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {EDGES.map((opt) => (
-                  <button key={opt.value} className={`seg-btn${(singleSelected ? singleSelected.edges : style.edges) === opt.value ? " on" : ""}`} style={{ width: "100%" }} onClick={() => updateSelectedStyle({ edges: opt.value })}>{opt.label}</button>
+                  <button key={opt.value} className={`seg-btn${sharedStyle("edges") === opt.value ? " on" : ""}`} style={{ width: "100%" }} onClick={() => updateSelectedStyle({ edges: opt.value })}>{opt.label}</button>
                 ))}
               </div>
             </div>
@@ -3806,7 +3836,7 @@ export default function Whiteboard({ board, boardList }) {
           <div>
             <div className="panel-label">Opacity</div>
             <input
-              type="range" min={0.1} max={1} step={0.05} value={singleSelected ? (singleSelected.opacity ?? 1) : style.opacity}
+              type="range" min={0.1} max={1} step={0.05} value={(sharedStyle("opacity") as number) ?? 1}
               onPointerDown={() => {
                 opacityDragRef.current = true;
                 if (selectedIds.length > 0) beginChange();
