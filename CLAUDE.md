@@ -2,6 +2,21 @@
 
 Context for working on this project in Claude Code.
 
+> **Read first:** `docs/PROJECT.md` (goals, infra), `docs/WORKFLOW.md` (how Anthony wants
+> work done — short answers, test visually, never test on prod data, single-line
+> `fix:`/`feat:` commits pushed straight to `main`), `docs/STYLE.md`,
+> `docs/FEATURES.md`, `docs/PROGRESS.md` (shipped / backlog / known issues),
+> `docs/LESSONS.md` (bugs not to repeat).
+
+## Working rules (summary)
+- Commit and push to `main` yourself; Vercel auto-deploys. One-line commit messages.
+- `npx tsc --noEmit` and `npx next build` must pass before pushing.
+- Verify visual changes by looking at them. Test against localhost with a Neon *branch*
+  or a temporary stub of `lib/boards.ts` — never create or edit boards on the live site.
+- If a bug has been fixed twice and returns, diagnose with evidence before changing code.
+- Keep answers to the user short and direct.
+- Update `docs/PROGRESS.md` when you ship something or change priorities.
+
 ## What this is
 
 A minimal, hand-drawn-style whiteboard app (Excalidraw-like) with unlimited
@@ -59,7 +74,7 @@ created_at / updated_at
 ```
 
 `elements` is a JSON array. Each element has a `type`:
-`rectangle | diamond | ellipse | line | arrow | freehand | text | image | embed | link`.
+`rectangle | diamond | ellipse | line | arrow | freehand | text | image | embed | link | frame`.
 Shape geometry conventions:
 - `rectangle`/`diamond`/`ellipse`/`text`/`image`/`embed`/`link`: `{x, y, w, h}` (text uses `width`/`height` instead of `w`/`h` — a known inconsistency, see note below)
 - `line`/`arrow`/`freehand`: `{points: [{x,y}, ...]}`
