@@ -2468,6 +2468,19 @@ export default function Whiteboard({ board, boardList }) {
     [onWindowPointerMove, onWindowPointerUp]
   );
 
+  // Close the board menu on any click outside it — shape clicks stop propagation
+  // before reaching the canvas handler, which left the menu open on top of the
+  // properties panel.
+  useEffect(() => {
+    if (!projectsPanelOpen) return;
+    const onDown = (e) => {
+      if (e.target && e.target.closest && e.target.closest("[data-projects-menu]")) return;
+      setProjectsPanelOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [projectsPanelOpen]);
+
   const handleCanvasPointerDown = useCallback(
     (e) => {
       if (editingText) finishTextEdit(true);
@@ -3467,7 +3480,7 @@ export default function Whiteboard({ board, boardList }) {
       )}
 
       {!presentationMode && (
-      <div style={{ position: "absolute", top: 20, left: 20, display: "flex", gap: 8, alignItems: "flex-start" }}>
+      <div data-projects-menu="1" style={{ position: "absolute", top: 20, left: 20, display: "flex", gap: 8, alignItems: "flex-start" }}>
         <button onClick={goHome} title="All boards" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 38, height: 38, flexShrink: 0, background: theme.panelBg, backdropFilter: "blur(8px)", border: `1px solid ${theme.panelBorder}`, borderRadius: 12, boxShadow: theme.shadow, cursor: "pointer" }}>
           <Home size={16} color={theme.muted} />
         </button>
