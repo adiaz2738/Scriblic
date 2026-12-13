@@ -1467,8 +1467,12 @@ export default function Whiteboard({ board, boardList }) {
   useEffect(() => { editingLabelRef.current = editingLabel; }, [editingLabel]);
   useEffect(() => { editingTextRef.current = editingText; }, [editingText]);
   useEffect(() => { canvasBgRef.current = canvasBg; }, [canvasBg]);
-  useEffect(() => { panRef.current = pan; }, [pan]);
-  useEffect(() => { zoomRef.current = zoom; }, [zoom]);
+  useEffect(() => { if (pan !== pushedPanRef.current) panRef.current = pan; }, [pan]);
+  // Wheel/zoom gestures write the refs synchronously; skip the state->ref sync for
+  // values we pushed ourselves, so a stale intermediate render can't roll the ref back.
+  const pushedPanRef = useRef<any>(null);
+  const pushedZoomRef = useRef<number | null>(null);
+  useEffect(() => { if (zoom !== pushedZoomRef.current) zoomRef.current = zoom; }, [zoom]);
   useEffect(() => { styleRef.current = style; }, [style]);
   useEffect(() => { toolRef.current = tool; }, [tool]);
   useEffect(() => { selectedIdsRef.current = selectedIds; }, [selectedIds]);
@@ -2706,6 +2710,8 @@ export default function Whiteboard({ board, boardList }) {
     };
     zoomRef.current = nz;
     panRef.current = np;
+    pushedZoomRef.current = nz;
+    pushedPanRef.current = np;
     setZoom(nz);
     setPan(np);
   }, []);
@@ -2731,8 +2737,13 @@ export default function Whiteboard({ board, boardList }) {
       if (e.ctrlKey || e.metaKey) {
         const rect = svgRef.current.getBoundingClientRect();
         const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
-        const d = Math.max(-50, Math.min(50, dy));
-        zoomAtPoint(cx, cy, (z) => z * Math.exp(-d * 0.01));
+        // Mouse wheel = big discrete deltas -> one fixed 10% step per notch.
+        // Trackpad pinch = many tiny deltas -> smooth, proportional zoom.
+        const isNotch = e.deltaMode !== 0 || Math.abs(dy) >= 40;
+        const factor = isNotch
+          ? Math.pow(1.1, -Math.sign(dy) * Math.min(3, Math.max(1, Math.abs(dy) / 100)))
+          : Math.exp(-Math.max(-10, Math.min(10, dy)) * 0.01);
+        zoomAtPoint(cx, cy, (z) => z * factor);
         return;
       }
       // Browsers swap deltaY into deltaX when Shift is held; use whichever is set.
@@ -2744,6 +2755,7 @@ export default function Whiteboard({ board, boardList }) {
       // Update the ref synchronously so several wheel events in one frame accumulate.
       const np = { x: panRef.current.x - px, y: panRef.current.y - py };
       panRef.current = np;
+      pushedPanRef.current = np;
       setPan(np);
     };
     node.addEventListener("wheel", onWheel, { passive: false });
