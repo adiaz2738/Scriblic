@@ -3466,7 +3466,7 @@ export default function Whiteboard({ board, boardList }) {
       </div>
       )}
 
-      {!presentationMode && !zenMode && (
+      {!presentationMode && (
       <div style={{ position: "absolute", top: 20, left: 20, display: "flex", gap: 8, alignItems: "flex-start" }}>
         <button onClick={goHome} title="All boards" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 38, height: 38, flexShrink: 0, background: theme.panelBg, backdropFilter: "blur(8px)", border: `1px solid ${theme.panelBorder}`, borderRadius: 12, boxShadow: theme.shadow, cursor: "pointer" }}>
           <Home size={16} color={theme.muted} />
@@ -3564,7 +3564,7 @@ export default function Whiteboard({ board, boardList }) {
                   </button>
                 </div>
                 <div style={{ display: "flex", gap: 4, marginBottom: 10 }}>
-                  <button className={`seg-btn${zenMode ? " on" : ""}`} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }} title="Hide the interface (Alt+Z)" onClick={() => { setZenMode(true); setProjectsPanelOpen(false); }}><Focus size={13} /> Zen</button>
+                  <button className={`seg-btn${zenMode ? " on" : ""}`} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }} title="Hide the interface (Alt+Z)" onClick={() => { setZenMode((v) => !v); setProjectsPanelOpen(false); }}><Focus size={13} /> {zenMode ? "Exit zen" : "Zen"}</button>
                   <button className="seg-btn" style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }} title="Commands & shortcuts (Ctrl+/ or ?)" onClick={() => { setProjectsPanelOpen(false); setPaletteQuery(""); setPaletteIndex(0); setPaletteOpen(true); }}><CommandIcon size={13} /> Shortcuts</button>
                 </div>
                 <div className="panel-label">Theme</div>
