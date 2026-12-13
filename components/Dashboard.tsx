@@ -38,13 +38,13 @@ function BoardThumb({ board, fallback }: { board: any; fallback: string }) {
     }
   }
   const empty = x1 === Infinity;
-  const pad = 30;
+  const pad = 16;
   const vb = empty ? "0 0 10 10" : `${x1 - pad} ${y1 - pad} ${Math.max(1, x2 - x1) + pad * 2} ${Math.max(1, y2 - y1) + pad * 2}`;
   const stroke = (el: any) => el.stroke || "#888";
   const fill = (el: any) => (el.fill && el.fill !== "transparent" && el.fill !== "none" ? el.fill : "none");
-  const common = (el: any) => ({ stroke: stroke(el), fill: fill(el), strokeWidth: 1.6, vectorEffect: "non-scaling-stroke" as const });
+  const common = (el: any) => ({ stroke: stroke(el), fill: fill(el), strokeWidth: 0.9, vectorEffect: "non-scaling-stroke" as const });
   return (
-    <svg viewBox={vb} preserveAspectRatio="xMidYMid meet" style={{ display: "block", width: "100%", height: 90, borderRadius: 8, background: bg, marginBottom: 12 }}>
+    <svg viewBox={vb} preserveAspectRatio="xMidYMid meet" style={{ display: "block", width: "100%", height: 104, borderRadius: 8, background: bg, marginBottom: 12 }}>
       {els.map((el, i) => {
         if (el.type === "rectangle" || el.type === "frame" || el.type === "embed" || el.type === "link" || el.type === "image") {
           const dashed = el.type === "frame";
