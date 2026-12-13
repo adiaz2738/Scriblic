@@ -15,6 +15,8 @@ Laser `K` · plus Image, Link (board-to-board), Embed (iframe).
 - Undo `Ctrl+Z`, redo `Ctrl+Shift+Z` / `Ctrl+Y`; select all `Ctrl+A`; duplicate `Ctrl+D`
   or **Alt+drag**; group `Ctrl+G`, ungroup `Ctrl+Shift+G`; lock `Ctrl+L`; delete `Del`;
   save now `Ctrl+S` (autosave also runs 700 ms after the last change).
+- **Rotate:** drag the round handle above a selected shape/text/image/drawing;
+  hold **Shift** for 15° steps. Lines/arrows/frames/embeds/links don't rotate.
 - **Arrow keys** nudge the selection 1px, **Shift+arrow** 10px (one undo step per burst).
 - **Shift** while drawing: straight lines / squares / circles; **Alt**: from center.
 - **Snap to objects:** toggle with **Alt+S** or the switch in the board menu. When on,

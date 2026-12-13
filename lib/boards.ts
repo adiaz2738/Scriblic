@@ -53,7 +53,7 @@ export async function listBoardsWithPreview(): Promise<BoardPreview[]> {
       return {
         type: el.type, x: el.x, y: el.y, w: el.w, h: el.h, width: el.width, height: el.height,
         points: pts, elbowWaypoints: el.elbowWaypoints, stroke: el.stroke, fill: el.fill,
-        text: typeof el.text === "string" ? el.text.slice(0, 80) : undefined, fontSize: el.fontSize,
+        text: typeof el.text === "string" ? el.text.slice(0, 80) : undefined, fontSize: el.fontSize, angle: el.angle,
       };
     });
     return { id: r.id, name: r.name, updatedAt: r.updated_at, canvasBg: r.canvas_bg, previewElements };

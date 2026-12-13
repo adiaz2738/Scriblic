@@ -4,6 +4,10 @@ _Last updated: 2026-12-13. Update this file whenever something ships or a priori
 
 ## Shipped (newest first)
 **Dec 2026 — chat-driven workflow (Claude commits/pushes directly)**
+- Rotation handle (circle above the selection) for rectangle/diamond/ellipse/text/image/
+  freehand. Shift = 15° steps. Labels rotate with the shape, bound arrows re-attach to the
+  rotated side, resize works in the rotated frame, exports/thumbnails/share view honor it.
+  Stored as `angle` (radians) on the element.
 - Zoom: Ctrl+wheel is now a fixed ~10% per notch (was ~40%, jumped 100%→61%); stale-ref
   drift that made zoom land in inconsistent spots is fixed.
 - Style panel works for mixed selections (Select All → Architect etc.).
@@ -32,7 +36,7 @@ _Last updated: 2026-12-13. Update this file whenever something ships or a priori
   DashTrackr migration plan, Client Activity.
 
 ## Backlog (agreed order for "feel and fun")
-1. **Rotation handle** (Shift = 15° snaps; labels/arrows stay attached; export-safe).
+1. ~~Rotation handle~~ — shipped.
 2. **Fade-on-hover eraser** (dim while dragging over, delete on release).
 3. **Smoother laser pointer** (fading trail).
 4. **Fill styles** (hachure, cross-hatch, solid) via the sketch renderer.

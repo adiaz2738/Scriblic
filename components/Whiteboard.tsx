@@ -284,7 +284,7 @@ function collectElbowObstacles(elements, arrowEl) {
   if (arrowEl.endBinding) excludeIds.add(arrowEl.endBinding.elementId);
   return elements
     .filter((el) => !excludeIds.has(el.id) && BINDABLE_TYPES.includes(el.type))
-    .map((el) => getBBox(el));
+    .map((el) => getVisualBBox(el));
 }
 // Grid-based orthogonal pathfinder: routes an elbow arrow from p1 to p2
 // around any obstacle bboxes sitting between them, instead of the naive
@@ -460,7 +460,7 @@ function labelColorFor(el) {
 function elementsInsideFrame(frame, all) {
   return all.filter((o) => {
     if (o.id === frame.id || o.locked) return false;
-    const b = getBBox(o);
+    const b = getVisualBBox(o);
     return b.x >= frame.x && b.y >= frame.y && b.x + b.w <= frame.x + frame.w && b.y + b.h <= frame.y + frame.h;
   });
 }
@@ -591,11 +591,52 @@ export function getBBox(el) {
   }
   return { x: 0, y: 0, w: 0, h: 0 };
 }
+// Rotation: box-like elements (and freehand strokes) carry an optional
+// `angle` in radians, applied around the center of their unrotated bbox.
+// Geometry stays stored unrotated (x/y/w/h, points); rendering, hit-testing,
+// bind points and handles transform through these helpers.
+const ROTATABLE_TYPES = ["rectangle", "diamond", "ellipse", "text", "image", "freehand"];
+function elAngle(el) {
+  return el && el.angle && ROTATABLE_TYPES.includes(el.type) ? el.angle : 0;
+}
+function rotatePoint(px, py, cx, cy, a) {
+  const c = Math.cos(a), s = Math.sin(a), dx = px - cx, dy = py - cy;
+  return { x: cx + dx * c - dy * s, y: cy + dx * s + dy * c };
+}
+// World point → the element's unrotated (local) frame.
+function toLocalPoint(el, x, y) {
+  const a = elAngle(el);
+  if (!a) return { x, y };
+  const b = getBBox(el);
+  return rotatePoint(x, y, b.x + b.w / 2, b.y + b.h / 2, -a);
+}
+function toWorldPoint(el, x, y) {
+  const a = elAngle(el);
+  if (!a) return { x, y };
+  const b = getBBox(el);
+  return rotatePoint(x, y, b.x + b.w / 2, b.y + b.h / 2, a);
+}
+// Axis-aligned box around the element as it actually appears (rotated).
+export function getVisualBBox(el) {
+  const b = getBBox(el);
+  const a = elAngle(el);
+  if (!a) return b;
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  const pts = [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]].map(([px, py]) => rotatePoint(px, py, cx, cy, a));
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+}
+function rotateTransform(el) {
+  const a = elAngle(el);
+  if (!a) return undefined;
+  const b = getBBox(el);
+  return `rotate(${((a * 180) / Math.PI).toFixed(3)} ${(b.x + b.w / 2).toFixed(2)} ${(b.y + b.h / 2).toFixed(2)})`;
+}
 // Bounding box of a whole element set, padded — shared by every export path
 // (SVG string, canvas rasterization, and the dialog's output-size readout)
 // so they always agree on content size.
 export function getElementsBBox(els, padding = 40) {
-  const boxes = els.map(getBBox);
+  const boxes = els.map(getVisualBBox);
   const minX = Math.min(...boxes.map((b) => b.x)) - padding, minY = Math.min(...boxes.map((b) => b.y)) - padding;
   const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + padding, maxY = Math.max(...boxes.map((b) => b.y + b.h)) + padding;
   return { minX, minY, w: Math.max(50, maxX - minX), h: Math.max(50, maxY - minY) };
@@ -619,7 +660,7 @@ function getAlignmentGuides(activeBBox, otherElements, threshold = 6) {
   const aTop = activeBBox.y, aBottom = activeBBox.y + activeBBox.h;
   const aCenterY = activeBBox.y + activeBBox.h / 2;
   for (const el of otherElements) {
-    const b = getBBox(el);
+    const b = getVisualBBox(el);
     const oLeft = b.x, oRight = b.x + b.w, oCenterX = b.x + b.w / 2;
     const oTop = b.y, oBottom = b.y + b.h, oCenterY = b.y + b.h / 2;
     for (const [edge, a, o] of [["left", aLeft, oLeft], ["right", aRight, oRight], ["centerX", aCenterX, oCenterX], ["left", aLeft, oRight], ["right", aRight, oLeft]]) {
@@ -656,7 +697,7 @@ function getSpacingGuides(activeBBox, otherElements, threshold = 6) {
     const aCross = activeBBox[crossPosKey] + activeBBox[crossSizeKey] / 2;
 
     const others = otherElements.map((el) => {
-      const b = getBBox(el);
+      const b = getVisualBBox(el);
       return { start: b[posKey], end: b[posKey] + b[sizeKey], center: b[posKey] + b[sizeKey] / 2 };
     });
 
@@ -734,6 +775,7 @@ function distToSegment(px, py, x1, y1, x2, y2) {
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 function hitTestPoint(el, x, y, threshold) {
+  if (elAngle(el)) ({ x, y } = toLocalPoint(el, x, y));
   if (el.type === "text") {
     const pad = threshold, b = getBBox(el);
     return x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad;
@@ -795,7 +837,8 @@ function computeBindSide(bbox, otherX, otherY) {
 // straight arrow" mode.
 function getArrowBindPoint(target, dropX, dropY, gap = 6) {
   const bbox = getBBox(target);
-  return { point: getFocusedBindPoint(target, 0, dropX, dropY, gap), focus: 0, side: computeBindSide(bbox, dropX, dropY) };
+  const local = toLocalPoint(target, dropX, dropY);
+  return { point: getFocusedBindPoint(target, 0, dropX, dropY, gap), focus: 0, side: computeBindSide(bbox, local.x, local.y) };
 }
 const OPPOSITE_SIDE = { l: "r", r: "l", t: "b", b: "t" };
 // Projects onto an explicitly-given side/focus, independent of any other
@@ -817,12 +860,13 @@ function getBindPointForSide(el, side, focus, gap = 6) {
     y = cy + s * (bbox.h / 2);
     gx = 0; gy = s;
   }
-  return { x: x + gx * gap, y: y + gy * gap };
+  return toWorldPoint(el, x + gx * gap, y + gy * gap);
 }
 // Re-derives a bound endpoint straight from the shape's current bbox and
 // the stored `focus`, so it stays locked to the same relative position on
 // the same edge rather than being re-derived from the current angle.
 function getFocusedBindPoint(el, focus, otherX, otherY, gap = 6) {
+  ({ x: otherX, y: otherY } = toLocalPoint(el, otherX, otherY));
   const bbox = getBBox(el);
   const cx = bbox.x + bbox.w / 2, cy = bbox.y + bbox.h / 2;
   const dx = otherX - cx, dy = otherY - cy;
@@ -840,7 +884,7 @@ function getFocusedBindPoint(el, focus, otherX, otherY, gap = 6) {
     y = cy + side * (bbox.h / 2);
     gx = 0; gy = side;
   }
-  return { x: x + gx * gap, y: y + gy * gap };
+  return toWorldPoint(el, x + gx * gap, y + gy * gap);
 }
 const BINDABLE_TYPES = ["rectangle", "diamond", "ellipse", "image", "embed", "link"];
 function findBindTarget(elements, x, y, excludeId, threshold = 6) {
@@ -871,7 +915,8 @@ function centerOf(el) {
 // avoids.
 function getBoundEndpoint(target, binding, otherX, otherY, gap = 6) {
   const bbox = getBBox(target);
-  const naiveSide = computeBindSide(bbox, otherX, otherY);
+  const localOther = toLocalPoint(target, otherX, otherY);
+  const naiveSide = computeBindSide(bbox, localOther.x, localOther.y);
   const invalid = OPPOSITE_SIDE[binding.side] === naiveSide;
   if (invalid) {
     const point = getFocusedBindPoint(target, 0, otherX, otherY, gap);
@@ -1202,7 +1247,12 @@ function ShapeLabel({ el, hidden, canvasReady }) {
     </text>
   );
 }
-export function ShapeSvg({ el, theme, isEmbedInteracting, hideLabel, onLabelDoubleClick, isSelected = false, elbowStartSide = undefined, elbowEndSide = undefined, canvasReady = false }) {
+export function ShapeSvg(props) {
+  const transform = rotateTransform(props.el);
+  if (!transform) return <ShapeSvgBody {...props} />;
+  return <g transform={transform}><ShapeSvgBody {...props} /></g>;
+}
+function ShapeSvgBody({ el, theme, isEmbedInteracting, hideLabel, onLabelDoubleClick, isSelected = false, elbowStartSide = undefined, elbowEndSide = undefined, canvasReady = false }) {
   const { type, seed, roughness } = el;
   if (type === "frame") {
     const labelW = Math.min(el.w - 16, FRAME_LABEL_MAX_W);
@@ -1815,7 +1865,7 @@ export default function Whiteboard({ board, boardList }) {
       if (selectedIds.length < 2) return;
       const targets = elementsRef.current
         .filter((el) => selectedIds.includes(el.id))
-        .map((el) => ({ el, box: getBBox(el) }));
+        .map((el) => ({ el, box: getVisualBBox(el) }));
       const left = Math.min(...targets.map((t) => t.box.x));
       const right = Math.max(...targets.map((t) => t.box.x + t.box.w));
       const top = Math.min(...targets.map((t) => t.box.y));
@@ -2036,7 +2086,7 @@ export default function Whiteboard({ board, boardList }) {
 
   const onWindowPointerMove = useCallback(
     (e) => {
-      const { x, y } = screenToWorld(e.clientX, e.clientY);
+      let { x, y } = screenToWorld(e.clientX, e.clientY);
       setCursorWorld({ x: Math.round(x), y: Math.round(y) });
       const drag = dragRef.current;
       if (!drag) return;
@@ -2116,11 +2166,11 @@ export default function Whiteboard({ board, boardList }) {
             const orig = drag.origins[id];
             const el = currentEls.find((e2) => e2.id === id);
             if (!el || orig.points || !ALIGNABLE_TYPES.includes(el.type)) continue;
-            const nx = orig.x + rawDx, ny = orig.y + rawDy;
-            // getBBox (not raw el.w/el.h) so text elements — which store
-            // their size as width/height, not w/h — contribute a correct
-            // bbox here instead of collapsing to zero width/height.
-            const { w: elW, h: elH } = getBBox(el);
+            // Visual (rotation-aware) bbox, offset from the element's own
+            // x/y — also handles text, which stores width/height not w/h.
+            const vb = getVisualBBox(el);
+            const nx = orig.x + rawDx + (vb.x - el.x), ny = orig.y + rawDy + (vb.y - el.y);
+            const { w: elW, h: elH } = vb;
             bx1 = Math.min(bx1, nx); by1 = Math.min(by1, ny);
             bx2 = Math.max(bx2, nx + elW); by2 = Math.max(by2, ny + elH);
           }
@@ -2160,8 +2210,29 @@ export default function Whiteboard({ board, boardList }) {
         });
         return;
       }
+      if (drag.mode === "rotate") {
+        // Absolute angle from the center to the pointer; the handle sits
+        // straight above the shape, so pointing up = 0.
+        let a = Math.atan2(y - drag.cy, x - drag.cx) + Math.PI / 2;
+        if (e.shiftKey) {
+          const step = Math.PI / 12;
+          a = Math.round(a / step) * step;
+        }
+        a = ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        if (Math.abs(a) < 1e-6 || Math.abs(a - 2 * Math.PI) < 1e-6) a = 0;
+        setElements((prev) => {
+          const next = prev.map((el) => (el.id === drag.id ? { ...el, angle: a } : el));
+          return updateBoundArrows(next, new Set([drag.id]));
+        });
+        return;
+      }
       if (drag.mode === "resize") {
         const activeEl = elementsRef.current.find((e2) => e2.id === drag.id);
+        // Rotated box: resize in the element's own (unrotated) frame, then
+        // shift the result so the opposite edge/corner stays put on screen.
+        const rotAngle = activeEl && drag.origin && !activeEl.points ? elAngle(activeEl) : 0;
+        const rotCenter = rotAngle ? { x: drag.origin.x + drag.origin.w / 2, y: drag.origin.y + drag.origin.h / 2 } : null;
+        if (rotAngle) ({ x, y } = rotatePoint(x, y, rotCenter.x, rotCenter.y, -rotAngle));
         let patch = null;
         let guides = null;
         if (activeEl && (activeEl.type === "line" || activeEl.type === "arrow") && typeof drag.handle === "object" && drag.handle.kind === "segment") {
@@ -2294,7 +2365,7 @@ export default function Whiteboard({ board, boardList }) {
               ? { x: o.x + o.w / 2 - w / 2, y: o.y + o.h / 2 - hgt / 2 }
               : { x: h.includes("w") ? o.x + o.w - w : o.x, y: h.includes("n") ? o.y + o.h - hgt : o.y };
           let { x: nx, y: ny } = anchorXY(nw, nh);
-          if ((snapRef.current ? !e.ctrlKey : e.ctrlKey) && ALIGNABLE_TYPES.includes(activeEl.type)) {
+          if (!rotAngle && (snapRef.current ? !e.ctrlKey : e.ctrlKey) && ALIGNABLE_TYPES.includes(activeEl.type)) {
             const proposedBBox = { x: nx, y: ny, w: nw, h: nh };
             const others = elementsRef.current.filter((e2) => e2.id !== drag.id);
             const g = getAlignmentGuides(proposedBBox, others, 8 / zoomRef.current);
@@ -2317,6 +2388,13 @@ export default function Whiteboard({ board, boardList }) {
           }
           patch = { x: nx, y: ny, w: nw, h: nh };
         }
+        if (rotAngle && patch && patch.x !== undefined) {
+          const pw = patch.w !== undefined ? patch.w : patch.width;
+          const ph = patch.h !== undefined ? patch.h : patch.height;
+          const py = patch.y !== undefined ? patch.y : drag.origin.y;
+          const c = rotatePoint(patch.x + pw / 2, py + ph / 2, rotCenter.x, rotCenter.y, rotAngle);
+          patch = { ...patch, x: c.x - pw / 2, y: c.y - ph / 2 };
+        }
         setAlignmentGuides(guides);
         setElements((prev) => {
           const next = prev.map((el) => (el.id === drag.id && patch ? { ...el, ...patch } : el));
@@ -2335,7 +2413,7 @@ export default function Whiteboard({ board, boardList }) {
         // otherwise any marquee started inside a frame would select the frame.
         const hits = elementsRef.current
           .filter((el) => {
-            const b = getBBox(el);
+            const b = getVisualBBox(el);
             if (el.type === "frame") return b.x >= rect.x && b.y >= rect.y && b.x + b.w <= rect.x + rect.w && b.y + b.h <= rect.y + rect.h;
             return rectsIntersect(b, rect);
           })
@@ -2412,7 +2490,7 @@ export default function Whiteboard({ board, boardList }) {
           setSelectedIds([drag.id]);
         }
         setTool("select");
-      } else if (drag.mode === "move" || drag.mode === "resize" || drag.mode === "erase") {
+      } else if (drag.mode === "move" || drag.mode === "resize" || drag.mode === "rotate" || drag.mode === "erase") {
         if (drag.mode === "resize" && drag.arrowEndpointResize) {
           const el = elementsRef.current.find((e) => e.id === drag.id);
           if (el && el.type === "arrow") {
@@ -2668,6 +2746,11 @@ export default function Whiteboard({ board, boardList }) {
     (e, el, handle) => {
       e.stopPropagation();
       beginChange();
+      if (handle === "rotate") {
+        const b = getBBox(el);
+        beginDrag({ mode: "rotate", id: el.id, cx: b.x + b.w / 2, cy: b.y + b.h / 2 });
+        return;
+      }
       if (el.type === "line" || el.type === "arrow") {
         beginDrag({
           mode: "resize",
@@ -2686,7 +2769,7 @@ export default function Whiteboard({ board, boardList }) {
           mode: "resize",
           id: el.id,
           handle,
-          origin: { x: el.x, y: el.y, w: el.width || 40, h: el.height || 30 },
+          origin: { x: el.x, y: el.y, w: el.width || 40, h: getBBox(el).h || 30 },
           originFontSize: el.fontSize,
         });
       } else {
@@ -3190,15 +3273,19 @@ export default function Whiteboard({ board, boardList }) {
     // Text height is derived from wrapped line count × font size, not a
     // freely draggable value — hide the n/s (top/bottom middle) handles so
     // there's nothing to drag independently.
-    if (singleSelected.type === "text") return all.filter((hd) => hd.key !== "n" && hd.key !== "s");
-    return all;
-  }, [singleSelected]);
+    const handles = singleSelected.type === "text" ? all.filter((hd) => hd.key !== "n" && hd.key !== "s") : all;
+    if (!ROTATABLE_TYPES.includes(singleSelected.type)) return handles;
+    handles.push({ key: "rot", handle: "rotate", wx: cx, wy: b.y - 4 - 22 / zoom });
+    const a = elAngle(singleSelected);
+    if (!a) return handles;
+    return handles.map((hd) => ({ ...hd, ...(({ x, y }) => ({ wx: x, wy: y }))(rotatePoint(hd.wx, hd.wy, cx, cy, a)) }));
+  }, [singleSelected, zoom]);
 
   const cursorForHandle = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
 
   const multiBBox = useMemo(() => {
     if (selectedElements.length < 2) return null;
-    const boxes = selectedElements.map(getBBox);
+    const boxes = selectedElements.map(getVisualBBox);
     const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y));
     const maxX = Math.max(...boxes.map((b) => b.x + b.w)), maxY = Math.max(...boxes.map((b) => b.y + b.h));
     return { x, y, w: maxX - x, h: maxY - y };
@@ -3324,7 +3411,7 @@ export default function Whiteboard({ board, boardList }) {
               {selectedElements.map((el) => {
                 const b = getBBox(el);
                 return (
-                  <g key={el.id}>
+                  <g key={el.id} transform={rotateTransform(el)}>
                     <rect x={b.x - 4} y={b.y - 4} width={b.w + 8} height={b.h + 8} fill="none" stroke="#4C5FF7" strokeWidth={1.5 / zoom} strokeDasharray={`${4 / zoom} ${3 / zoom}`} rx={4 / zoom} />
                     {el.locked && (
                       <svg x={b.x - 4} y={b.y - 4} width={16 / zoom} height={16 / zoom} viewBox="0 0 24 24" style={{ overflow: "visible" }}>
@@ -3350,7 +3437,7 @@ export default function Whiteboard({ board, boardList }) {
               { x: b.x, y: b.y + b.h / 2 },
             ];
             return (
-              <g pointerEvents="none">
+              <g pointerEvents="none" transform={rotateTransform(target)}>
                 <rect x={b.x - 4} y={b.y - 4} width={b.w + 8} height={b.h + 8} fill="none" stroke="#4C5FF7" strokeWidth={1.5 / zoom} strokeDasharray={`${4 / zoom} ${3 / zoom}`} rx={4 / zoom} />
                 {mid.map((p, i) => (
                   <circle key={i} cx={p.x} cy={p.y} r={6 / zoom} stroke="#4C5FF7" strokeWidth={1.5 / zoom} fill="white" />
@@ -3389,6 +3476,12 @@ export default function Whiteboard({ board, boardList }) {
           const s = worldToScreen(h.wx, h.wy);
           const isWaypoint = typeof h.handle === "object";
           const isEndpoint = !isWaypoint && (singleSelected.type === "line" || singleSelected.type === "arrow");
+          if (h.handle === "rotate") {
+            return (
+              <div key={h.key} title="Rotate (Shift: 15° steps)" onPointerDown={(e) => handleResizePointerDown(e, singleSelected, h.handle)}
+                style={{ position: "absolute", left: s.x - 6, top: s.y - 6, width: 12, height: 12, borderRadius: "50%", background: "white", border: `2px solid #4C5FF7`, cursor: "grab", zIndex: 20 }} />
+            );
+          }
           const size = isWaypoint ? 8 : 12;
           return (
             <div key={h.key} onPointerDown={(e) => handleResizePointerDown(e, singleSelected, h.handle)}
@@ -3432,6 +3525,12 @@ export default function Whiteboard({ board, boardList }) {
               minWidth: 60, minHeight: editingText.fontSize * zoom * 1.4,
               width: editWidth, height: editHeight,
               overflow: "hidden",
+              ...(() => {
+                const a = editingText.isNew ? 0 : elAngle(elements.find((el) => el.id === editingText.id));
+                if (!a) return {};
+                const oh = textWrappedHeight(editingText.text || " ", editingText.fontSize, editingText.width) * zoom;
+                return { transform: `rotate(${a}rad)`, transformOrigin: `${(editingText.width * zoom) / 2}px ${oh / 2}px` };
+              })(),
             };
           })()}
         />
@@ -3460,6 +3559,8 @@ export default function Whiteboard({ board, boardList }) {
               wordBreak: "break-word", overflowWrap: "break-word", whiteSpace: editingLabel.frame ? "nowrap" : undefined,
               padding: editingLabel.frame ? `0 ${12 * zoom - 1}px` : `${Math.max(0, (editingLabel.h * zoom - wrapped.length * lineHeightPx) / 2)}px ${LABEL_PADDING * zoom}px`,
               overflow: "hidden",
+              transform: editingLabel.frame ? undefined : `rotate(${elAngle(elements.find((el) => el.id === editingLabel.id))}rad)`,
+              transformOrigin: "center",
             }}
           />
         );

@@ -46,6 +46,21 @@ function BoardThumb({ board, fallback }: { board: any; fallback: string }) {
   return (
     <svg viewBox={vb} preserveAspectRatio="xMidYMid meet" style={{ display: "block", width: "100%", height: 104, borderRadius: 8, background: bg, marginBottom: 12 }}>
       {els.map((el, i) => {
+        const node = thumbNode(el, i);
+        if (!node || !el.angle) return node;
+        let cx, cy;
+        if (el.points && el.points.length) {
+          const xs = el.points.map((pt: any) => pt.x), ys = el.points.map((pt: any) => pt.y);
+          cx = (Math.min(...xs) + Math.max(...xs)) / 2; cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+        } else {
+          const b = box(el);
+          cx = el.x + b.w / 2; cy = el.y + b.h / 2;
+        }
+        return <g key={i} transform={`rotate(${(el.angle * 180) / Math.PI} ${cx} ${cy})`}>{node}</g>;
+      })}
+    </svg>
+  );
+  function thumbNode(el: any, i: number) {
         if (el.type === "rectangle" || el.type === "frame" || el.type === "embed" || el.type === "link" || el.type === "image") {
           const dashed = el.type === "frame";
           return <rect key={i} x={el.x} y={el.y} width={el.w} height={el.h} rx={el.type === "rectangle" ? 4 : 0} {...common(el)} fill={el.type === "image" || el.type === "embed" ? "#8884" : fill(el)} strokeDasharray={dashed ? "6 4" : undefined} />;
@@ -65,9 +80,7 @@ function BoardThumb({ board, fallback }: { board: any; fallback: string }) {
           );
         }
         return null;
-      })}
-    </svg>
-  );
+  }
 }
 
 export default function Dashboard({ initialBoards, dbError }: { initialBoards: any[]; dbError: string | null }) {

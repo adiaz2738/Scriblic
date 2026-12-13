@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ShapeSvg, getBBox, LIGHT } from "./Whiteboard";
+import { ShapeSvg, getVisualBBox, LIGHT } from "./Whiteboard";
 
 /**
  * Renderer for public share links (see app/share/[token]).
@@ -34,7 +34,7 @@ export default function BoardViewer({ board, dynamic = false }) {
     );
   }
 
-  const boxes = els.map(getBBox);
+  const boxes = els.map(getVisualBBox);
   const minX = Math.min(...boxes.map((b) => b.x)) - 40, minY = Math.min(...boxes.map((b) => b.y)) - 40;
   const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + 40, maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 40;
   const w = Math.max(50, maxX - minX), h = Math.max(50, maxY - minY);
