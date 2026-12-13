@@ -1363,7 +1363,9 @@ export default function Whiteboard({ board, boardList }) {
   const router = useRouter();
   const boardId = board.id;
 
-  const [isDark, setIsDark] = useState(false);
+  // The UI theme always follows the board's own background, so a dark board never
+  // shows a light canvas (or vice versa).
+  const [isDark, setIsDark] = useState(() => relativeLuminance(board.canvasBg || "#FFFFFF") < 0.5);
   const theme = isDark ? DARK : LIGHT;
   const [showGrid, setShowGrid] = useState(false);
 
@@ -1467,7 +1469,6 @@ export default function Whiteboard({ board, boardList }) {
 
   useEffect(() => {
     const saved = typeof window !== "undefined" ? window.localStorage.getItem("board-theme") : null;
-    if (saved === "dark") setIsDark(true);
     const savedGrid = typeof window !== "undefined" ? window.localStorage.getItem("board-grid") : null;
     if (savedGrid === "true") setShowGrid(true);
     if (window.localStorage.getItem("board-snap") === "true") setSnapEnabled(true);
@@ -1526,6 +1527,15 @@ export default function Whiteboard({ board, boardList }) {
     },
     [boardId, router, saveNow]
   );
+
+  // Flush any pending autosave BEFORE leaving: the debounced save is cancelled
+  // when this component unmounts, so a change made <700ms before navigating
+  // away (e.g. a background change) would otherwise be lost.
+  const goHome = useCallback(async () => {
+    clearTimeout(saveTimerRef.current);
+    await saveNow();
+    router.push("/");
+  }, [router, saveNow]);
 
   const addProject = useCallback(
     async (name = "") => {
@@ -1747,6 +1757,9 @@ export default function Whiteboard({ board, boardList }) {
         lastDefaultStrokeRef.current = newDefaultStroke;
       }
       setCanvasBg(newBg);
+      const nowDark = relativeLuminance(newBg) < 0.5;
+      setIsDark(nowDark);
+      try { window.localStorage.setItem("board-theme", nowDark ? "dark" : "light"); } catch {}
     },
     [beginChange, endChange]
   );
@@ -3455,7 +3468,7 @@ export default function Whiteboard({ board, boardList }) {
 
       {!presentationMode && !zenMode && (
       <div style={{ position: "absolute", top: 20, left: 20, display: "flex", gap: 8, alignItems: "flex-start" }}>
-        <button onClick={() => router.push("/")} title="All boards" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 38, height: 38, flexShrink: 0, background: theme.panelBg, backdropFilter: "blur(8px)", border: `1px solid ${theme.panelBorder}`, borderRadius: 12, boxShadow: theme.shadow, cursor: "pointer" }}>
+        <button onClick={goHome} title="All boards" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 38, height: 38, flexShrink: 0, background: theme.panelBg, backdropFilter: "blur(8px)", border: `1px solid ${theme.panelBorder}`, borderRadius: 12, boxShadow: theme.shadow, cursor: "pointer" }}>
           <Home size={16} color={theme.muted} />
         </button>
         <div>
@@ -3517,7 +3530,7 @@ export default function Whiteboard({ board, boardList }) {
               )}
 
               <button
-                onClick={() => router.push("/")}
+                onClick={goHome}
                 style={{ display: "block", background: "none", border: "none", padding: 0, marginBottom: 10, fontSize: 12, color: theme.muted, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 2 }}
               >
                 See all boards
